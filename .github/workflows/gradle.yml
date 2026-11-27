@@ -18,8 +18,16 @@ on:
         required: false
         default: false
         type: boolean
+      publish-snapshot:
+        required: false
+        default: false
+        type: boolean
     secrets:
       GRADLE_CACHE_ENCRYPTION_KEY:
+        required: false
+      JRELEASER_MAVEN_CENTRAL_USER:
+        required: false
+      JRELEASER_MAVEN_CENTRAL_PSWD:
         required: false
 
 jobs:
@@ -33,6 +41,7 @@ jobs:
 
     env:
       run_jacoco_badge: ${{ inputs.run-jacoco-badge && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      publish-snapshot: ${{ inputs.publish-snapshot &&  github.event_name == 'push' && github.ref == 'refs/heads/main'}}
 
     steps:
 
@@ -60,7 +69,12 @@ jobs:
           cache-cleanup: on-success
 
       - name: Check with Gradle Wrapper
+        if: env.publish-snapshot != 'true'
         run: ./gradlew check
+
+      - name: Build with Gradle Wrapper
+        if: env.publish-snapshot == 'true'
+        run: ./gradlew clean build
 
       - name: Remove JaCoCo Badge
         if: env.run_jacoco_badge == 'true'
@@ -85,3 +99,22 @@ jobs:
           commit_message: "Upload JaCoCo Badge"
           file_pattern: .github/badges/jacoco.svg
           push_options: --no-force
+
+      - name: Read project version
+        if: env.publish-snapshot == 'true'
+        id: version
+        run: |
+          version="$(./gradlew -q properties | sed -n 's/^version: //p')"
+          if [ -z "$version" ]; then
+            echo "Could not determine the Gradle project version." >&2
+            exit 1
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Publish to Maven Central(SNAPSHOT)
+        if: env.publish-snapshot == 'true' && endsWith(steps.version.outputs.value, '-SNAPSHOT')
+        env:
+          JRELEASER_MAVEN_CENTRAL_USER: ${{ secrets.JRELEASER_MAVEN_CENTRAL_USER }}
+          JRELEASER_MAVEN_CENTRAL_PSWD: ${{ secrets.JRELEASER_MAVEN_CENTRAL_PSWD }}
+        # require caller repo with a MavenPublication named `myPub` and content under folder `build/pre-deploy`
+        run: ./gradlew publishMyPubPublicationToPreDeployRepository jreleaserDeploy
